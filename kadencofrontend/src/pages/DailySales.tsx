@@ -33,11 +33,11 @@ const DailySales = () => {
   const [sales, setSales] = useState<DailySale[]>([]);
   const [form, setForm] = useState({ product: "", customProduct: "", quantity: "", sellingPrice: "" });
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [showProductSuggestions, setShowProductSuggestions] = useState(false);
 
-  const { productOptions, recentProducts } = useMemo(() => {
-    const standardProducts = PRODUCTS.filter(product => product !== "Other");
+  const recentProducts = useMemo(() => {
     const seenProducts = new Set(PRODUCTS.map(product => product.toLowerCase()));
-    const recentProducts = sales.reduce<string[]>((products, sale) => {
+    return sales.reduce<string[]>((products, sale) => {
       const productName = sale.product.trim();
       const normalizedName = productName.toLowerCase();
       if (productName && !seenProducts.has(normalizedName)) {
@@ -46,12 +46,15 @@ const DailySales = () => {
       }
       return products;
     }, []);
-
-    return {
-      productOptions: [...standardProducts, ...recentProducts, "Other"],
-      recentProducts,
-    };
   }, [sales]);
+
+  const matchingProducts = useMemo(() => {
+    const query = form.customProduct.trim().toLocaleLowerCase();
+    if (!query) return [];
+    return recentProducts
+      .filter(product => product.toLocaleLowerCase().startsWith(query))
+      .slice(0, 6);
+  }, [form.customProduct, recentProducts]);
 
   const navigate = useNavigate();
   const today = new Date().toLocaleDateString("en-GB");
@@ -164,12 +167,14 @@ const DailySales = () => {
 
   // Edit sale
   const handleEdit = (sale: DailySale) => {
+    const isStandardProduct = PRODUCTS.some(product => product !== "Other" && product === sale.product);
     setForm({
-      product: productOptions.includes(sale.product) ? sale.product : "Other",
-      customProduct: productOptions.includes(sale.product) ? "" : sale.product,
+      product: isStandardProduct ? sale.product : "Other",
+      customProduct: isStandardProduct ? "" : sale.product,
       quantity: String(Number(sale.quantity)),
       sellingPrice: String(Number(sale.sellingPrice)),
     });
+    setShowProductSuggestions(false);
     setEditingId(sale.id);
   };
 
@@ -206,14 +211,6 @@ const DailySales = () => {
                     <SelectItem key={product} value={product}>{product}</SelectItem>
                   ))}
                 </SelectGroup>
-                {recentProducts.length > 0 && (
-                  <SelectGroup>
-                    <SelectLabel>Recently sold</SelectLabel>
-                    {recentProducts.map(product => (
-                      <SelectItem key={product} value={product}>{product}</SelectItem>
-                    ))}
-                  </SelectGroup>
-                )}
                 <SelectGroup>
                   <SelectLabel>New product</SelectLabel>
                   <SelectItem value="Other">Other</SelectItem>
@@ -222,12 +219,50 @@ const DailySales = () => {
             </Select>
 
             {form.product === "Other" && (
-              <Input
-                placeholder="Enter product name"
-                value={form.customProduct}
-                onChange={e => setForm({ ...form, customProduct: e.target.value })}
-                className="sm:w-[200px]"
-              />
+              <div className="relative w-full sm:w-[200px]">
+                <Input
+                  placeholder="Enter product name"
+                  value={form.customProduct}
+                  autoComplete="off"
+                  onFocus={() => setShowProductSuggestions(true)}
+                  onBlur={() => window.setTimeout(() => setShowProductSuggestions(false), 150)}
+                  onChange={e => {
+                    setForm({ ...form, customProduct: e.target.value });
+                    setShowProductSuggestions(true);
+                  }}
+                  className="w-full"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={showProductSuggestions && form.customProduct.trim().length > 0}
+                  aria-controls="recent-product-suggestions"
+                />
+                {showProductSuggestions && form.customProduct.trim().length > 0 && (
+                  <div
+                    id="recent-product-suggestions"
+                    role="listbox"
+                    className="absolute left-0 right-0 top-full z-50 mt-1 max-h-48 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+                  >
+                    {matchingProducts.length > 0 ? matchingProducts.map(product => (
+                      <button
+                        key={product}
+                        type="button"
+                        role="option"
+                        aria-selected={false}
+                        className="w-full rounded-sm px-3 py-2 text-left text-sm hover:bg-accent hover:text-accent-foreground"
+                        onMouseDown={event => event.preventDefault()}
+                        onClick={() => {
+                          setForm({ ...form, customProduct: product });
+                          setShowProductSuggestions(false);
+                        }}
+                      >
+                        {product}
+                      </button>
+                    )) : (
+                      <p className="px-3 py-2 text-sm text-muted-foreground">No previous product matches.</p>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
 
             <Input

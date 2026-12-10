@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,7 +25,7 @@ const createDebtLine = (): DebtLineForm => ({
 });
 
 const createDebtForm = (): DebtForm => ({
-  debtorId: "new",
+  debtorId: "",
   name: "",
   phone: "",
   items: [createDebtLine()],
@@ -41,6 +41,7 @@ const DebtorsPage = () => {
   const [openDetails, setOpenDetails] = useState<Debtor | null>(null);
   const [form, setForm] = useState<DebtForm>(createDebtForm);
   const [searchQuery, setSearchQuery] = useState("");
+  const [clientSearch, setClientSearch] = useState("");
   const [selectedDebtor, setSelectedDebtor] = useState<Debtor | null>(null);
   const [paymentAmount, setPaymentAmount] = useState("");
   
@@ -88,6 +89,10 @@ const DebtorsPage = () => {
       item.labour < 0
     );
 
+    if (!form.debtorId) {
+      toast.error("Search for an existing client or choose Add new client.");
+      return;
+    }
     if (form.debtorId === "new" && !form.name.trim()) {
       toast.error("Enter a customer name or select an existing customer.");
       return;
@@ -249,10 +254,25 @@ const DebtorsPage = () => {
   const filteredDebtors = debtors.filter(d =>
     d.name.toLowerCase().includes(searchQuery.toLowerCase()) || d.phone.includes(searchQuery)
   );
+  const matchingClients = useMemo(() => {
+    const query = clientSearch.trim().toLocaleLowerCase();
+    if (!query) return [];
+    return debtors.filter(debtor =>
+      debtor.name.toLocaleLowerCase().includes(query) || debtor.phone.toLocaleLowerCase().includes(query)
+    ).slice(0, 8);
+  }, [clientSearch, debtors]);
 
   const totalOutstandingDebt = debtors.reduce((acc, d) => acc + calculateRemaining(d), 0);
   const activeDebtorsCount = debtors.filter(d => calculateRemaining(d) > 0).length;
   const draftDebtTotal = form.items.reduce((sum, item) => sum + getDebtLineTotal(item), 0);
+
+  const handleAddDialogChange = (open: boolean) => {
+    setOpenAdd(open);
+    if (!open) {
+      setForm(createDebtForm());
+      setClientSearch("");
+    }
+  };
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -263,50 +283,87 @@ const DebtorsPage = () => {
         </div>
 
         <div className="flex gap-2">
-          <Dialog open={openAdd} onOpenChange={setOpenAdd}>
+          <Dialog open={openAdd} onOpenChange={handleAddDialogChange}>
             <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" /> Record Debt</Button></DialogTrigger>
             <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
               <DialogHeader><DialogTitle>Record Debt</DialogTitle></DialogHeader>
               <div className="space-y-3 mt-2">
-                <Select
-                  value={form.debtorId}
-                  onValueChange={value => {
-                    const debtor = debtors.find(existing => String(existing.id) === value);
-                    setForm(current => ({
-                      ...current,
-                      debtorId: value,
-                      name: debtor?.name || "",
-                      phone: debtor?.phone || "",
-                    }));
-                  }}
-                >
-                  <SelectTrigger><SelectValue placeholder="Select existing client or add new" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectLabel>Existing clients</SelectLabel>
-                      {debtors.map(debtor => (
-                        <SelectItem key={debtor.id} value={String(debtor.id)}>
-                          {debtor.name}{debtor.phone ? ` - ${debtor.phone}` : ""}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                    <SelectGroup>
-                      <SelectLabel>New client</SelectLabel>
-                      <SelectItem value="new">Add a new client</SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-
-                {form.debtorId === "new" ? (
+                {form.debtorId && form.debtorId !== "new" ? (
+                  <div className="flex items-center justify-between rounded-md border p-3">
+                    <p className="text-sm">
+                      Adding debt for <span className="font-medium">{form.name}</span>
+                      {form.phone ? ` (${form.phone})` : ""}
+                    </p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setForm(current => ({ ...current, debtorId: "", name: "", phone: "" }));
+                        setClientSearch("");
+                      }}
+                    >
+                      Change client
+                    </Button>
+                  </div>
+                ) : form.debtorId === "new" ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <Input placeholder="Customer Name" value={form.name} onChange={e => setForm(current => ({ ...current, name: e.target.value }))} />
                     <Input placeholder="Phone Number" value={form.phone} onChange={e => setForm(current => ({ ...current, phone: e.target.value }))} />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="sm:col-span-2"
+                      onClick={() => setForm(current => ({ ...current, debtorId: "", name: "", phone: "" }))}
+                    >
+                      Search existing clients instead
+                    </Button>
                   </div>
                 ) : (
-                  <p className="text-sm text-muted-foreground">
-                    Adding debt for <span className="font-medium text-foreground">{form.name}</span>
-                    {form.phone ? ` (${form.phone})` : ""}
-                  </p>
+                  <div className="space-y-2">
+                    <Input
+                      placeholder="Search existing client by name or phone"
+                      value={clientSearch}
+                      onChange={e => setClientSearch(e.target.value)}
+                    />
+                    {clientSearch.trim() ? (
+                      <div className="max-h-40 overflow-y-auto rounded-md border p-1">
+                        {matchingClients.length > 0 ? matchingClients.map(debtor => (
+                          <Button
+                            key={debtor.id}
+                            type="button"
+                            variant="ghost"
+                            className="w-full justify-start"
+                            onClick={() => {
+                              setForm(current => ({
+                                ...current,
+                                debtorId: String(debtor.id),
+                                name: debtor.name,
+                                phone: debtor.phone,
+                              }));
+                              setClientSearch("");
+                            }}
+                          >
+                            {debtor.name}{debtor.phone ? ` - ${debtor.phone}` : ""}
+                          </Button>
+                        )) : (
+                          <p className="px-3 py-2 text-sm text-muted-foreground">No matching clients found.</p>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">Search by client name or phone, or add a new client.</p>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setForm(current => ({ ...current, debtorId: "new" }));
+                        setClientSearch("");
+                      }}
+                    >
+                      <Plus className="mr-1 h-4 w-4" /> Add new client
+                    </Button>
+                  </div>
                 )}
 
                 <div className="flex items-center justify-between pt-2">
