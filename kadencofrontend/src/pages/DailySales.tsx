@@ -3,7 +3,7 @@ import { StatCard } from "@/components/StatCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ShoppingCart, Plus, Edit, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { fetchApi } from "@/lib/api";
@@ -18,12 +18,40 @@ type DailySale = {
   date: string; // DD/MM/YYYY
 };
 
+type SaleApiRecord = {
+  id: number;
+  product_name: string;
+  quantity: number | string;
+  selling_price: number | string;
+  total: number | string;
+  date: string;
+};
+
 const PRODUCTS = ["RED G.NUTS", "WHITE G.NUTS", "Other"];
 
 const DailySales = () => {
   const [sales, setSales] = useState<DailySale[]>([]);
   const [form, setForm] = useState({ product: "", customProduct: "", quantity: "", sellingPrice: "" });
   const [editingId, setEditingId] = useState<string | null>(null);
+
+  const { productOptions, recentProducts } = useMemo(() => {
+    const standardProducts = PRODUCTS.filter(product => product !== "Other");
+    const seenProducts = new Set(PRODUCTS.map(product => product.toLowerCase()));
+    const recentProducts = sales.reduce<string[]>((products, sale) => {
+      const productName = sale.product.trim();
+      const normalizedName = productName.toLowerCase();
+      if (productName && !seenProducts.has(normalizedName)) {
+        seenProducts.add(normalizedName);
+        products.push(productName);
+      }
+      return products;
+    }, []);
+
+    return {
+      productOptions: [...standardProducts, ...recentProducts, "Other"],
+      recentProducts,
+    };
+  }, [sales]);
 
   const navigate = useNavigate();
   const today = new Date().toLocaleDateString("en-GB");
@@ -33,7 +61,7 @@ const DailySales = () => {
     try {
       const data = await fetchApi("/sales/");
       if (Array.isArray(data)) {
-        const mappedSales = data.map((s: any) => ({
+        const mappedSales = data.map((s: SaleApiRecord) => ({
           id: String(s.id),
           product: s.product_name,
           quantity: Number(s.quantity),
@@ -112,7 +140,7 @@ const DailySales = () => {
         toast.success("Sale recorded successfully");
       }
       
-      loadSales();
+      await loadSales();
     } catch (err) {
       console.error(err);
       toast.error(editingId ? "Failed to update sale." : "Failed to record sale.");
@@ -137,8 +165,8 @@ const DailySales = () => {
   // Edit sale
   const handleEdit = (sale: DailySale) => {
     setForm({
-      product: PRODUCTS.includes(sale.product) ? sale.product : "Other",
-      customProduct: PRODUCTS.includes(sale.product) ? "" : sale.product,
+      product: productOptions.includes(sale.product) ? sale.product : "Other",
+      customProduct: productOptions.includes(sale.product) ? "" : sale.product,
       quantity: String(Number(sale.quantity)),
       sellingPrice: String(Number(sale.sellingPrice)),
     });
@@ -172,9 +200,24 @@ const DailySales = () => {
             <Select value={form.product} onValueChange={v => setForm({ ...form, product: v, customProduct: "" })}>
               <SelectTrigger className="sm:w-[200px]"><SelectValue placeholder="Product" /></SelectTrigger>
               <SelectContent>
-                {PRODUCTS.map(p => (
-                  <SelectItem key={p} value={p}>{p}</SelectItem>
-                ))}
+                <SelectGroup>
+                  <SelectLabel>Standard products</SelectLabel>
+                  {PRODUCTS.filter(product => product !== "Other").map(product => (
+                    <SelectItem key={product} value={product}>{product}</SelectItem>
+                  ))}
+                </SelectGroup>
+                {recentProducts.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>Recently sold</SelectLabel>
+                    {recentProducts.map(product => (
+                      <SelectItem key={product} value={product}>{product}</SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
+                <SelectGroup>
+                  <SelectLabel>New product</SelectLabel>
+                  <SelectItem value="Other">Other</SelectItem>
+                </SelectGroup>
               </SelectContent>
             </Select>
 

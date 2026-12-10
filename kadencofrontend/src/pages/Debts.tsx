@@ -3,22 +3,43 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, Trash2, Edit2, Save, X } from "lucide-react";
 import { fetchApi } from "@/lib/api";
 import { toast } from "sonner";
 
 type Payment = { id: string; amount: number; date: string };
 type DebtorItem = { id: string; description: string; quantity: number; unit_price: number; labour?: number; total: number; date_taken: string; payments: Payment[] };
+type DebtLineForm = { id: string; product: string; customProduct: string; quantity: string; unitPrice: string; labour: string };
+type DebtForm = { debtorId: string; name: string; phone: string; items: DebtLineForm[] };
 const PRODUCTS = ["RED G.NUTS", "WHITE G.NUTS", "Other"];
 type Debtor = { id: string; name: string; phone: string; items: DebtorItem[] };
+
+const createDebtLine = (): DebtLineForm => ({
+  id: `${Date.now()}-${Math.random()}`,
+  product: "",
+  customProduct: "",
+  quantity: "",
+  unitPrice: "",
+  labour: "",
+});
+
+const createDebtForm = (): DebtForm => ({
+  debtorId: "new",
+  name: "",
+  phone: "",
+  items: [createDebtLine()],
+});
+
+const getDebtLineTotal = (item: DebtLineForm) =>
+  (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0) + (Number(item.labour) || 0);
 
 const DebtorsPage = () => {
   const [debtors, setDebtors] = useState<Debtor[]>([]);
   const [openAdd, setOpenAdd] = useState(false);
   const [openPayment, setOpenPayment] = useState(false);
   const [openDetails, setOpenDetails] = useState<Debtor | null>(null);
-  const [form, setForm] = useState({ name: "", phone: "", product: "", customProduct: "", quantity: "", unitPrice: "", labour: "" });
+  const [form, setForm] = useState<DebtForm>(createDebtForm);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDebtor, setSelectedDebtor] = useState<Debtor | null>(null);
   const [paymentAmount, setPaymentAmount] = useState("");
@@ -43,37 +64,67 @@ const DebtorsPage = () => {
   useEffect(() => { fetchDebtors(); }, []);
 
   // --- Add debtor / debt ---
-  const handleAddDebtor = () => {
-    // --- Validation ---
-    const qty = parseFloat(form.quantity);
-    const unit = parseFloat(form.unitPrice);
-    const labour = parseFloat(form.labour || "0");
-    const productName = form.product === "Other" ? form.customProduct.trim() : form.product;
+  const updateDebtLine = (id: string, field: keyof Omit<DebtLineForm, "id">, value: string) => {
+    setForm(current => ({
+      ...current,
+      items: current.items.map(item => item.id === id ? { ...item, [field]: value } : item),
+    }));
+  };
 
-    if (!form.name || !productName || isNaN(qty) || isNaN(unit) || qty <= 0 || unit <= 0 || labour < 0) {
-      alert("Please fill all required fields with valid positive values (Quantity in KGs).");
+  const handleAddDebtor = async () => {
+    const items = form.items.map(item => ({
+      description: item.product === "Other" ? item.customProduct.trim() : item.product,
+      quantity: Number(item.quantity),
+      unit_price: Number(item.unitPrice),
+      labour: Number(item.labour) || 0,
+    }));
+    const hasInvalidItem = items.some(item =>
+      !item.description ||
+      !Number.isInteger(item.quantity) ||
+      item.quantity <= 0 ||
+      !Number.isFinite(item.unit_price) ||
+      item.unit_price <= 0 ||
+      !Number.isFinite(item.labour) ||
+      item.labour < 0
+    );
+
+    if (form.debtorId === "new" && !form.name.trim()) {
+      toast.error("Enter a customer name or select an existing customer.");
+      return;
+    }
+    if (form.debtorId !== "new" && !debtors.some(debtor => String(debtor.id) === form.debtorId)) {
+      toast.error("Select a valid customer.");
+      return;
+    }
+    if (hasInvalidItem) {
+      toast.error("Enter a product, whole-number quantity, positive unit price, and valid labour cost for every item.");
       return;
     }
 
-    fetchApi("/debtors/add/", {
-      method: "POST",
-      body: JSON.stringify({
-        name: form.name,
-        phone: form.phone,
-        description: productName,
-        quantity: qty,
-        unit_price: unit,
-        labour: labour,
-      }),
-    })
-      .then(data => {
-        if (data.debtor_id) {
-          setForm({ name: "", phone: "", product: "", customProduct: "", quantity: "", unitPrice: "", labour: "" });
-          setOpenAdd(false);
-          fetchDebtors();
-        } else alert("Error adding debt");
-      })
-      .catch(err => alert("Error adding debt: " + err));
+    try {
+      const data = await fetchApi("/debtors/add/", {
+        method: "POST",
+        body: JSON.stringify({
+          ...(form.debtorId === "new"
+            ? { name: form.name.trim(), phone: form.phone.trim() }
+            : { debtor_id: form.debtorId }),
+          items,
+        }),
+      });
+
+      if (data?.status !== "success") {
+        throw new Error("The server did not confirm the debt was recorded.");
+      }
+
+      const total = items.reduce((sum, item) => sum + item.quantity * item.unit_price + item.labour, 0);
+      setForm(createDebtForm());
+      setOpenAdd(false);
+      await fetchDebtors();
+      toast.success(`Debt recorded. Total: UGX ${total.toLocaleString()}`);
+    } catch (error) {
+      console.error(error);
+      toast.error("Could not record the debt. Please try again.");
+    }
   };
 
   // --- Record Payment ---
@@ -81,13 +132,16 @@ const DebtorsPage = () => {
     if (!selectedDebtor || !paymentAmount) return;
     const amt = parseFloat(paymentAmount);
     if (amt <= 0 || isNaN(amt)) return alert("Enter a valid positive payment amount");
+    if (amt > calculateRemaining(selectedDebtor)) {
+      return alert("Payment cannot exceed the customer's outstanding balance.");
+    }
 
     fetchApi("/debtors/record-payment/", {
       method: "POST",
-      body: JSON.stringify({ item_id: selectedDebtor.items[0]?.id, amount: amt }),
+      body: JSON.stringify({ debtor_id: selectedDebtor.id, amount: amt }),
     })
       .then(data => {
-        if (data.payment_id) {
+        if (data.status === "success") {
           setPaymentAmount("");
           setSelectedDebtor(null);
           setOpenPayment(false);
@@ -198,6 +252,7 @@ const DebtorsPage = () => {
 
   const totalOutstandingDebt = debtors.reduce((acc, d) => acc + calculateRemaining(d), 0);
   const activeDebtorsCount = debtors.filter(d => calculateRemaining(d) > 0).length;
+  const draftDebtTotal = form.items.reduce((sum, item) => sum + getDebtLineTotal(item), 0);
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -210,29 +265,142 @@ const DebtorsPage = () => {
         <div className="flex gap-2">
           <Dialog open={openAdd} onOpenChange={setOpenAdd}>
             <DialogTrigger asChild><Button><Plus className="h-4 w-4 mr-2" /> Record Debt</Button></DialogTrigger>
-            <DialogContent>
+            <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
               <DialogHeader><DialogTitle>Record Debt</DialogTitle></DialogHeader>
               <div className="space-y-3 mt-2">
-                <Input placeholder="Customer Name" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
-                <Input placeholder="Phone Number" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} />
-                
-                <div className="flex gap-2">
-                  <Select value={form.product} onValueChange={v => setForm({ ...form, product: v, customProduct: "" })}>
-                    <SelectTrigger className="w-1/2"><SelectValue placeholder="Select Product" /></SelectTrigger>
-                    <SelectContent>
-                      {PRODUCTS.map(p => <SelectItem key={p} value={p}>{p}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                <Select
+                  value={form.debtorId}
+                  onValueChange={value => {
+                    const debtor = debtors.find(existing => String(existing.id) === value);
+                    setForm(current => ({
+                      ...current,
+                      debtorId: value,
+                      name: debtor?.name || "",
+                      phone: debtor?.phone || "",
+                    }));
+                  }}
+                >
+                  <SelectTrigger><SelectValue placeholder="Select existing client or add new" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectLabel>Existing clients</SelectLabel>
+                      {debtors.map(debtor => (
+                        <SelectItem key={debtor.id} value={String(debtor.id)}>
+                          {debtor.name}{debtor.phone ? ` - ${debtor.phone}` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                    <SelectGroup>
+                      <SelectLabel>New client</SelectLabel>
+                      <SelectItem value="new">Add a new client</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
 
-                  {form.product === "Other" && (
-                    <Input className="w-1/2" placeholder="Item Description" value={form.customProduct} onChange={e => setForm({ ...form, customProduct: e.target.value })} />
-                  )}
+                {form.debtorId === "new" ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <Input placeholder="Customer Name" value={form.name} onChange={e => setForm(current => ({ ...current, name: e.target.value }))} />
+                    <Input placeholder="Phone Number" value={form.phone} onChange={e => setForm(current => ({ ...current, phone: e.target.value }))} />
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Adding debt for <span className="font-medium text-foreground">{form.name}</span>
+                    {form.phone ? ` (${form.phone})` : ""}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-between pt-2">
+                  <h3 className="font-medium">Debt items</h3>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setForm(current => ({ ...current, items: [...current.items, createDebtLine()] }))}
+                  >
+                    <Plus className="h-4 w-4 mr-1" /> Add item
+                  </Button>
                 </div>
 
-                <Input placeholder="Quantity (KGs)" type="number" min={0} value={form.quantity} onChange={e => setForm({ ...form, quantity: e.target.value })} />
-                <Input placeholder="Unit Price (UGX)" type="number" min={0} value={form.unitPrice} onChange={e => setForm({ ...form, unitPrice: e.target.value })} />
-                <Input placeholder="Labour Cost (optional, UGX)" type="number" min={0} value={form.labour} onChange={e => setForm({ ...form, labour: e.target.value })} />
-                <Button className="w-full" onClick={handleAddDebtor}>Save Debt</Button>
+                {form.items.map((item, index) => (
+                  <div key={item.id} className="space-y-3 rounded-md border p-3">
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-medium">Item {index + 1}</p>
+                      {form.items.length > 1 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setForm(current => ({
+                            ...current,
+                            items: current.items.filter(line => line.id !== item.id),
+                          }))}
+                        >
+                          <Trash2 className="h-4 w-4 mr-1" /> Remove
+                        </Button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <Select
+                        value={item.product}
+                        onValueChange={value => {
+                          updateDebtLine(item.id, "product", value);
+                          updateDebtLine(item.id, "customProduct", "");
+                        }}
+                      >
+                        <SelectTrigger><SelectValue placeholder="Select product" /></SelectTrigger>
+                        <SelectContent>
+                          {PRODUCTS.map(product => <SelectItem key={product} value={product}>{product}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                      {item.product === "Other" && (
+                        <Input
+                          placeholder="Item description"
+                          value={item.customProduct}
+                          onChange={e => updateDebtLine(item.id, "customProduct", e.target.value)}
+                        />
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <Input
+                        placeholder="Quantity (KGs)"
+                        type="number"
+                        min={1}
+                        step={1}
+                        value={item.quantity}
+                        onChange={e => updateDebtLine(item.id, "quantity", e.target.value)}
+                      />
+                      <Input
+                        placeholder="Unit Price (UGX)"
+                        type="number"
+                        min={0.01}
+                        step="0.01"
+                        value={item.unitPrice}
+                        onChange={e => updateDebtLine(item.id, "unitPrice", e.target.value)}
+                      />
+                      <Input
+                        placeholder="Labour (optional)"
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={item.labour}
+                        onChange={e => updateDebtLine(item.id, "labour", e.target.value)}
+                      />
+                    </div>
+
+                    <p className="text-right text-sm text-muted-foreground">
+                      Item total: UGX {getDebtLineTotal(item).toLocaleString("en-US", { maximumFractionDigits: 2 })}
+                    </p>
+                  </div>
+                ))}
+
+                <div className="flex items-center justify-between rounded-md bg-muted/50 p-3 font-semibold">
+                  <span>Total debt</span>
+                  <span>UGX {draftDebtTotal.toLocaleString("en-US", { maximumFractionDigits: 2 })}</span>
+                </div>
+
+                <Button className="w-full" onClick={handleAddDebtor}>Record Debt</Button>
               </div>
             </DialogContent>
           </Dialog>
@@ -254,6 +422,7 @@ const DebtorsPage = () => {
                   <div className="space-y-2">
                     <p>Paying: <b>{selectedDebtor.name}</b></p>
                     <p>Remaining Balance: UGX {calculateRemaining(selectedDebtor).toLocaleString()}</p>
+                    <p className="text-xs text-muted-foreground">Payments apply to the oldest outstanding items first.</p>
                     <Input placeholder="Payment Amount" type="number" min={0} value={paymentAmount} onChange={e => setPaymentAmount(e.target.value)} />
                     <Button className="w-full" onClick={handlePayment}>Submit Payment</Button>
                   </div>
@@ -324,6 +493,22 @@ const DebtorsPage = () => {
           <DialogHeader>
             <DialogTitle>Debt Details for {openDetails?.name}</DialogTitle>
           </DialogHeader>
+          {openDetails && openDetails.items.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-lg border bg-muted/20 p-3 text-sm">
+              <div>
+                <p className="text-muted-foreground">Combined debt</p>
+                <p className="font-semibold">UGX {openDetails.items.reduce((sum, item) => sum + Number(item.total), 0).toLocaleString()}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Paid</p>
+                <p className="font-semibold">UGX {openDetails.items.reduce((sum, item) => sum + item.payments.reduce((paid, payment) => paid + Number(payment.amount), 0), 0).toLocaleString()}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Outstanding</p>
+                <p className="font-semibold">UGX {calculateRemaining(openDetails).toLocaleString()}</p>
+              </div>
+            </div>
+          )}
           {openDetails && openDetails.items.length === 0 ? (
             <p className="text-sm text-muted-foreground mt-4">No debt records found.</p>
           ) : (

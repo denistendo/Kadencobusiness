@@ -1,6 +1,7 @@
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
+from django.db import transaction
 from django.db.models import Sum
 from datetime import date
 from django.utils import timezone
@@ -411,30 +412,57 @@ def get_debtors(request):
 def add_debtor_item(request):
     data = request.data
     try:
-        debtor, _ = Debtor.objects.get_or_create(
-            name=data['name'], 
-            defaults={'phone': data.get('phone', '')}
-        )
-        
-        # If phone is updated
-        if data.get('phone') and debtor.phone != data['phone']:
-            debtor.phone = data['phone']
-            debtor.save()
+        with transaction.atomic():
+            if data.get('debtor_id'):
+                debtor = Debtor.objects.get(id=data['debtor_id'])
+            else:
+                name = data.get('name', '').strip()
+                if not name:
+                    raise ValueError('Customer name is required.')
+                debtor, _ = Debtor.objects.get_or_create(
+                    name=name,
+                    defaults={'phone': data.get('phone', '')}
+                )
 
-        qty = float(data['quantity'])
-        u_price = float(data['unit_price'])
-        labour = float(data.get('labour', 0))
-        total = (qty * u_price) + labour
+            if data.get('phone') and debtor.phone != data['phone']:
+                debtor.phone = data['phone']
+                debtor.save()
 
-        item = DebtorItem.objects.create(
-            debtor=debtor,
-            description=data['description'],
-            quantity=qty,
-            unit_price=u_price,
-            labour=labour,
-            total=total
-        )
-        return Response({'status': 'success', 'debtor_id': debtor.id, 'item_id': item.id})
+            items_data = data.get('items', [data])
+            if not isinstance(items_data, list) or not items_data:
+                raise ValueError('At least one debt item is required.')
+
+            created_items = []
+            total_debt = Decimal('0')
+            for item_data in items_data:
+                description = item_data.get('description', '').strip()
+                quantity = Decimal(str(item_data['quantity']))
+                unit_price = Decimal(str(item_data['unit_price']))
+                labour = Decimal(str(item_data.get('labour', 0)))
+
+                if not description or quantity <= 0 or quantity != quantity.to_integral_value() or unit_price <= 0 or labour < 0:
+                    raise ValueError('Each item needs a description, whole-number quantity, positive unit price, and non-negative labour cost.')
+
+                item_total = quantity * unit_price + labour
+                item = DebtorItem.objects.create(
+                    debtor=debtor,
+                    description=description,
+                    quantity=int(quantity),
+                    unit_price=unit_price,
+                    labour=labour,
+                    total=item_total
+                )
+                created_items.append(item)
+                total_debt += item_total
+
+        return Response({
+            'status': 'success',
+            'debtor_id': debtor.id,
+            'item_ids': [item.id for item in created_items],
+            'total': str(total_debt),
+        })
+    except Debtor.DoesNotExist:
+        return Response({'error': 'Customer not found.'}, status=status.HTTP_404_NOT_FOUND)
     except Exception as e:
         return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -442,12 +470,44 @@ def add_debtor_item(request):
 def record_debtor_payment(request):
     data = request.data
     try:
-        item = DebtorItem.objects.get(id=data['item_id'])
-        payment = DebtorPayment.objects.create(
-            item=item,
-            amount=data['amount']
-        )
-        return Response({'status': 'success', 'payment_id': payment.id})
+        amount = Decimal(str(data['amount']))
+        if amount <= 0:
+            raise ValueError('Payment must be greater than zero.')
+
+        with transaction.atomic():
+            if data.get('debtor_id'):
+                items = list(
+                    DebtorItem.objects.filter(debtor_id=data['debtor_id'])
+                    .prefetch_related('payments')
+                    .order_by('date_taken', 'id')
+                )
+            else:
+                items = [DebtorItem.objects.get(id=data['item_id'])]
+
+            remaining_amount = amount
+            payments = []
+            for item in items:
+                paid = sum((payment.amount for payment in item.payments.all()), Decimal('0'))
+                outstanding = item.total - paid
+                if outstanding <= 0:
+                    continue
+
+                payment_amount = min(outstanding, remaining_amount)
+                payments.append(DebtorPayment.objects.create(item=item, amount=payment_amount))
+                remaining_amount -= payment_amount
+                if remaining_amount == 0:
+                    break
+
+            if remaining_amount > 0:
+                raise ValueError("Payment exceeds the customer's outstanding balance.")
+
+        return Response({
+            'status': 'success',
+            'payment_id': payments[0].id,
+            'payment_ids': [payment.id for payment in payments],
+        })
+    except DebtorItem.DoesNotExist:
+        return Response({'error': 'Debt item not found.'}, status=status.HTTP_404_NOT_FOUND)
     except Exception as e:
         return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 

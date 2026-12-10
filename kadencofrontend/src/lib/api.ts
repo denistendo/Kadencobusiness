@@ -2,6 +2,13 @@ export const API_BASE_URL = import.meta.env.DEV
   ? "http://localhost:8000/api" 
   : "https://kadencobusiness.onrender.com/api";
 
+export class ApiError extends Error {
+  constructor(public readonly status: number, statusText: string) {
+    super(`API error: ${status} ${statusText}`);
+    this.name = "ApiError";
+  }
+}
+
 export const fetchApi = async (endpoint: string, options: RequestInit = {}) => {
   const url = `${API_BASE_URL}${endpoint}`;
   
@@ -23,7 +30,7 @@ export const fetchApi = async (endpoint: string, options: RequestInit = {}) => {
   });
 
   if (!response.ok) {
-    throw new Error(`API error: ${response.status} ${response.statusText}`);
+    throw new ApiError(response.status, response.statusText);
   }
 
   // Handle No Content responses

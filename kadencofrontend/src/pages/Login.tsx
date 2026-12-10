@@ -3,7 +3,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { fetchApi } from "@/lib/api";
+import { ApiError, fetchApi } from "@/lib/api";
 import { toast } from "sonner";
 
 import { Eye, EyeOff } from "lucide-react";
@@ -32,8 +32,14 @@ const Login = () => {
         toast.error("Invalid credentials.");
       }
     } catch (error) {
-      toast.error("Login failed. Please check your credentials and try again.");
       console.error(error);
+      if (error instanceof ApiError && error.status === 400) {
+        toast.error("Invalid username or password. Use the username for an account on the production database.");
+      } else if (error instanceof ApiError) {
+        toast.error(`The login service returned an error (${error.status}). Please try again later.`);
+      } else {
+        toast.error("Unable to reach the login service. Please check your connection and try again.");
+      }
     } finally {
       setLoading(false);
     }
@@ -55,6 +61,10 @@ const Login = () => {
               <Input
                 type="text"
                 placeholder="Username"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 required
@@ -65,6 +75,9 @@ const Login = () => {
               <Input
                 type={showPassword ? "text" : "password"}
                 placeholder="Password"
+                autoComplete="current-password"
+                autoCapitalize="none"
+                spellCheck={false}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
