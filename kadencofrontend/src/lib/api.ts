@@ -1,6 +1,6 @@
 export const API_BASE_URL = import.meta.env.DEV 
   ? "http://localhost:8000/api" 
-  : "https://kadencobusiness.onrender.com/api";
+  : "/api";
 
 export class ApiError extends Error {
   constructor(public readonly status: number, statusText: string) {
