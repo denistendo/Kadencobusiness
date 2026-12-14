@@ -4,7 +4,7 @@ import { StatCard } from "@/components/StatCard";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ShoppingCart, Receipt, Wallet, Plus, TrendingUp, ArrowRight, Truck, History, Eye, Coins } from "lucide-react";
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { fetchApi } from "@/lib/api";
 
@@ -28,7 +28,7 @@ interface DashboardData {
   total_expenses_today: number;
   total_debt_payments?: number;
   cash_on_hand: number;
-  monthly_data: { month: string; sales: number; expenses: number }[];
+  monthly_data: { month: string; sales: number; expenses: number; outstanding_debt: number | null }[];
   historical_cash: { month_year: string; cash: number; is_current: boolean }[];
   monthly_debts: MonthlyDebt[];
 }
@@ -73,6 +73,7 @@ const Index = () => {
             month: m.month,
             sales: Number(m.sales) || 0,
             expenses: Number(m.expenses) || 0,
+            outstanding_debt: m.outstanding_debt == null ? null : Number(m.outstanding_debt),
           })) || [],
           historical_cash: historicalCash,
           monthly_debts: data.monthly_debts || [],
@@ -182,7 +183,7 @@ const Index = () => {
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-base font-display flex items-center gap-2">
-              <TrendingUp className="h-4 w-4 text-success" /> Sales vs Expenses
+              <TrendingUp className="h-4 w-4 text-success" /> Monthly Sales, Expenses & Outstanding Debt
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -192,8 +193,10 @@ const Index = () => {
                 <XAxis dataKey="month" tick={{ fontSize: 12 }} stroke="hsl(var(--muted-foreground))" />
                 <YAxis tick={{ fontSize: 12 }} stroke="hsl(var(--muted-foreground))" />
                 <Tooltip />
+                <Legend />
                 <Bar dataKey="sales" fill="hsl(var(--success))" radius={[4, 4, 0, 0]} maxBarSize={40} />
                 <Bar dataKey="expenses" fill="hsl(var(--warning))" radius={[4, 4, 0, 0]} maxBarSize={40} />
+                <Bar dataKey="outstanding_debt" name="Outstanding debt (month-end)" fill="hsl(var(--chart-3))" radius={[4, 4, 0, 0]} maxBarSize={40} />
               </BarChart>
             </ResponsiveContainer>
           </CardContent>

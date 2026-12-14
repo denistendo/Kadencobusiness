@@ -30,7 +30,10 @@ def dashboard_view(request):
     
     # Merge and format for the frontend chart structure
     months_order = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-    monthly_data_map = {m: {'month': m, 'sales': 0, 'expenses': 0} for m in months_order}
+    monthly_data_map = {
+        m: {'month': m, 'sales': 0, 'expenses': 0, 'outstanding_debt': None}
+        for m in months_order
+    }
 
     for s in monthly_sales:
         if s['month'] and s['month'].year == today.year:
@@ -43,6 +46,39 @@ def dashboard_view(request):
             m_str = e['month'].strftime('%b')
             if m_str in monthly_data_map:
                 monthly_data_map[m_str]['expenses'] = e['total_expenses']
+
+    year_start = date(today.year, 1, 1)
+    current_month_start = date(today.year, today.month, 1)
+    opening_debt = DebtorItem.objects.filter(
+        date_taken__lt=year_start
+    ).aggregate(total=Sum('total'))['total'] or Decimal(0)
+    opening_payments = DebtorPayment.objects.filter(
+        date__lt=year_start,
+        item__date_taken__lt=year_start,
+    ).aggregate(total=Sum('amount'))['total'] or Decimal(0)
+    outstanding_debt = opening_debt - opening_payments
+
+    monthly_debts_issued = DebtorItem.objects.filter(
+        date_taken__gte=year_start,
+        date_taken__lt=current_month_start,
+    ).annotate(month=TruncMonth('date_taken')).values('month').annotate(
+        total=Sum('total')
+    )
+    monthly_debt_payments = DebtorPayment.objects.filter(
+        date__gte=year_start,
+        date__lt=current_month_start,
+        item__date_taken__lt=current_month_start,
+    ).annotate(month=TruncMonth('date')).values('month').annotate(
+        total=Sum('amount')
+    )
+    debts_by_month = {entry['month'].month: entry['total'] for entry in monthly_debts_issued}
+    payments_by_month = {entry['month'].month: entry['total'] for entry in monthly_debt_payments}
+
+    for month_number in range(1, today.month):
+        outstanding_debt += debts_by_month.get(month_number, Decimal(0))
+        outstanding_debt -= payments_by_month.get(month_number, Decimal(0))
+        month_name = date(today.year, month_number, 1).strftime('%b')
+        monthly_data_map[month_name]['outstanding_debt'] = outstanding_debt
 
     # Convert to list
     monthly_data_list = list(monthly_data_map.values())

@@ -1,4 +1,6 @@
+from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase
@@ -94,3 +96,44 @@ class DebtorDebtEntryTests(APITestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertFalse(DebtorPayment.objects.filter(item=item).exists())
+
+
+class MonthlyOutstandingDebtTests(APITestCase):
+    def setUp(self):
+        self.debtor = Debtor.objects.create(name='Monthly Report Client', phone='0700000002')
+
+    def create_item(self, total, date_taken):
+        item = DebtorItem.objects.create(
+            debtor=self.debtor,
+            description='Monthly report debt',
+            quantity=1,
+            unit_price=Decimal(total),
+            total=Decimal(total),
+        )
+        DebtorItem.objects.filter(pk=item.pk).update(date_taken=date_taken)
+        return item
+
+    def record_payment(self, item, amount, payment_date):
+        payment = DebtorPayment.objects.create(item=item, amount=Decimal(amount))
+        DebtorPayment.objects.filter(pk=payment.pk).update(date=payment_date)
+
+    @patch('backend_api.views.timezone.localdate', return_value=date(2026, 4, 15))
+    def test_dashboard_reports_outstanding_debt_at_each_closed_month_end(self, _):
+        prior_year_item = self.create_item('100.00', date(2025, 12, 10))
+        self.record_payment(prior_year_item, '25.00', date(2026, 1, 15))
+
+        january_item = self.create_item('200.00', date(2026, 1, 5))
+        self.record_payment(january_item, '50.00', date(2026, 2, 10))
+
+        february_item = self.create_item('100.00', date(2026, 2, 15))
+        self.record_payment(february_item, '20.00', date(2026, 3, 2))
+
+        response = self.client.get('/api/dashboard/')
+
+        self.assertEqual(response.status_code, 200)
+        monthly_data = {entry['month']: entry for entry in response.data['monthly_data']}
+        self.assertEqual(Decimal(str(monthly_data['Jan']['outstanding_debt'])), Decimal('275.00'))
+        self.assertEqual(Decimal(str(monthly_data['Feb']['outstanding_debt'])), Decimal('325.00'))
+        self.assertEqual(Decimal(str(monthly_data['Mar']['outstanding_debt'])), Decimal('305.00'))
+        self.assertIsNone(monthly_data['Apr']['outstanding_debt'])
+        self.assertIsNone(monthly_data['May']['outstanding_debt'])
